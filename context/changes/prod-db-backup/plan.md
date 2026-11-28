@@ -343,38 +343,38 @@ None. No schema change. The production database is only read: dump and `storage 
 
 #### Automated
 
-- [x] 1.1 Script parses: `bash -n scripts/backup-prod.sh`
-- [x] 1.2 Script is executable and committed
-- [x] 1.3 Script refuses an in-repo backup root
-- [x] 1.4 Lint and unit suites stay green
-- [x] 1.5 Local rehearsal exits 0 and leaves only the encrypted archive and sidecar
-- [x] 1.6 Archive lists all dump files, MANIFEST.txt and storage/
-- [x] 1.7 managed_objects.sql contains all four expected names
+- [x] 1.1 Script parses: `bash -n scripts/backup-prod.sh` — ed25eca
+- [x] 1.2 Script is executable and committed — ed25eca
+- [x] 1.3 Script refuses an in-repo backup root — ed25eca
+- [x] 1.4 Lint and unit suites stay green — ed25eca
+- [x] 1.5 Local rehearsal exits 0 and leaves only the encrypted archive and sidecar — ed25eca
+- [x] 1.6 Archive lists all dump files, MANIFEST.txt and storage/ — ed25eca
+- [x] 1.7 managed_objects.sql contains all four expected names — ed25eca
 
 #### Manual
 
-- [x] 1.8 Dev stack seeded with an account, note and image before the rehearsal
-- [x] 1.9 Manifest row counts match Studio for the dev stack
-- [x] 1.10 Passphrase via pinentry; no secret in shell history or manifest
+- [x] 1.8 Dev stack seeded with an account, note and image before the rehearsal — ed25eca
+- [x] 1.9 Manifest row counts match Studio for the dev stack — ed25eca
+- [x] 1.10 Passphrase via pinentry; no secret in shell history or manifest — ed25eca
 
 ### Phase 2: Restore runbook + scratch-stack drill on the rehearsal archive
 
 #### Automated
 
-- [ ] 2.1 Scratch stack starts on 54331/54332 alongside the dev stack
-- [ ] 2.2 Scratch workdir has no project-ref or pooler-url
-- [ ] 2.3 Single-transaction restore exits 0
-- [ ] 2.4 Per-table row counts equal the manifest
-- [ ] 2.5 storage.objects count equals the manifest object count after upload
-- [ ] 2.6 Four managed objects exist in the scratch DB
-- [ ] 2.7 Authenticated GET of a restored object returns 200 with matching sha256
-- [ ] 2.8 No noteitdown-restore container or volume after teardown
-- [ ] 2.9 Dev stack untouched: integration tests pass
+- [x] 2.1 Scratch stack starts on 54331/54332 alongside the dev stack
+- [x] 2.2 Scratch workdir has no project-ref or pooler-url
+- [x] 2.3 Single-transaction restore exits 0
+- [x] 2.4 Per-table row counts equal the manifest
+- [x] 2.5 storage.objects count equals the manifest object count after upload
+- [x] 2.6 Four managed objects exist in the scratch DB
+- [x] 2.7 Authenticated GET of a restored object returns 200 with matching sha256
+- [x] 2.8 No noteitdown-restore container or volume after teardown
+- [x] 2.9 Dev stack untouched: integration tests pass
 
 #### Manual
 
-- [ ] 2.10 Seeded dev account signs in against the scratch GoTrue
-- [ ] 2.11 Runbook records the rows-vs-files branch and is complete top to bottom
+- [x] 2.10 Seeded dev account signs in against the scratch GoTrue
+- [x] 2.11 Runbook records the rows-vs-files branch and is complete top to bottom
 
 ### Phase 3: Production backup + restore verification
 

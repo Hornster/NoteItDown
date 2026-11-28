@@ -131,6 +131,10 @@ SUPABASE_KEY=<anon-key>
 
 A hosted project does not pick up the schema automatically. Apply the migrations once with `npx supabase link --project-ref <project-ref>` followed by `npx supabase db push`, and again whenever a new file lands in `supabase/migrations/`.
 
+### Backing up the hosted project
+
+The hosted (production) project has no Storage file backups from Supabase. Take an encrypted full backup (roles, schema, data, auth users, the `note-images` files) with `bash scripts/backup-prod.sh linked`, and restore it into a scratch stack to check it. Backups are written outside the repo (`~/backups/noteitdown` by default), encrypted with a gpg passphrase, and never committed. The full procedure is in [`docs/runbooks/backup-restore.md`](docs/runbooks/backup-restore.md).
+
 ### Email confirmation in local development
 
 By default Supabase requires email confirmation before a user can sign in. To skip this during local development:
