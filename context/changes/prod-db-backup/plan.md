@@ -343,19 +343,19 @@ None. No schema change. The production database is only read: dump and `storage 
 
 #### Automated
 
-- [ ] 1.1 Script parses: `bash -n scripts/backup-prod.sh`
-- [ ] 1.2 Script is executable and committed
-- [ ] 1.3 Script refuses an in-repo backup root
-- [ ] 1.4 Lint and unit suites stay green
-- [ ] 1.5 Local rehearsal exits 0 and leaves only the encrypted archive and sidecar
-- [ ] 1.6 Archive lists all dump files, MANIFEST.txt and storage/
-- [ ] 1.7 managed_objects.sql contains all four expected names
+- [x] 1.1 Script parses: `bash -n scripts/backup-prod.sh`
+- [x] 1.2 Script is executable and committed
+- [x] 1.3 Script refuses an in-repo backup root
+- [x] 1.4 Lint and unit suites stay green
+- [x] 1.5 Local rehearsal exits 0 and leaves only the encrypted archive and sidecar
+- [x] 1.6 Archive lists all dump files, MANIFEST.txt and storage/
+- [x] 1.7 managed_objects.sql contains all four expected names
 
 #### Manual
 
-- [ ] 1.8 Dev stack seeded with an account, note and image before the rehearsal
-- [ ] 1.9 Manifest row counts match Studio for the dev stack
-- [ ] 1.10 Passphrase via pinentry; no secret in shell history or manifest
+- [x] 1.8 Dev stack seeded with an account, note and image before the rehearsal
+- [x] 1.9 Manifest row counts match Studio for the dev stack
+- [x] 1.10 Passphrase via pinentry; no secret in shell history or manifest
 
 ### Phase 2: Restore runbook + scratch-stack drill on the rehearsal archive
 
