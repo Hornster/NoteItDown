@@ -380,18 +380,18 @@ None. No schema change. The production database is only read: dump and `storage 
 
 #### Automated
 
-- [x] 3.1 Linked backup exits 0 with all four managed objects present
-- [x] 3.2 Integrity check passes (bucket paths equal storage.objects names)
-- [x] 3.3 Single-transaction restore into the scratch stack exits 0
-- [x] 3.4 Row and object counts in the scratch DB equal the production manifest
-- [x] 3.5 Authenticated GET of a restored object returns 200 with matching sha256
-- [x] 3.6 No plaintext backup folder or scratch container/volume remains
-- [x] 3.7 No backup artefacts inside the repo
-- [x] 3.8 backup-run.md contains no emails or UUIDs
+- [x] 3.1 Linked backup exits 0 with all four managed objects present — 830dbc5
+- [x] 3.2 Integrity check passes (bucket paths equal storage.objects names) — 830dbc5
+- [x] 3.3 Single-transaction restore into the scratch stack exits 0 — 830dbc5
+- [x] 3.4 Row and object counts in the scratch DB equal the production manifest — 830dbc5
+- [x] 3.5 Authenticated GET of a restored object returns 200 with matching sha256 — 830dbc5
+- [x] 3.6 No plaintext backup folder or scratch container/volume remains — 830dbc5
+- [x] 3.7 No backup artefacts inside the repo — 830dbc5
+- [x] 3.8 backup-run.md contains no emails or UUIDs — 830dbc5
 
 #### Manual
 
-- [x] 3.9 Production account signs in against the scratch GoTrue
-- [x] 3.10 One of that account's images downloads and opens correctly
-- [x] 3.11 Passphrase stored safely; archive not in a synced/shared folder
-- [x] 3.12 Restore decrypt prompted; passphrase pasted from the password manager
+- [x] 3.9 Production account signs in against the scratch GoTrue — 830dbc5
+- [x] 3.10 One of that account's images downloads and opens correctly — 830dbc5
+- [x] 3.11 Passphrase stored safely; archive not in a synced/shared folder — 830dbc5
+- [x] 3.12 Restore decrypt prompted; passphrase pasted from the password manager — 830dbc5
