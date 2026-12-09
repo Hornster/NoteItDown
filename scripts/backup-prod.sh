@@ -10,11 +10,14 @@
 # Env:
 #   BACKUP_ROOT          output folder, must be outside the repo (default ~/backups/noteitdown)
 #   SUPABASE_DB_PASSWORD only for `linked`; prompted for (hidden) when unset
+#   KEEP_WORK=1          keep the plaintext working folder when the backup fails (debugging
+#                        only; it holds PII). By default a failed run deletes it.
 # The gpg passphrase is always asked for by gpg/pinentry, never taken from env or args.
 #
 # Output: <BACKUP_ROOT>/<target>-<UTC YYYYMMDD-HHMMSS>.tar.gz.gpg plus a PII-free
 # <...>.manifest.txt. Restore procedure: docs/runbooks/backup-restore.md.
 set -euo pipefail
+shopt -s inherit_errexit # a failing step inside $( … ) fails the script (bash >= 4.4)
 umask 077
 
 readonly EXPECTED_CLI_VERSION="2.120.0"
@@ -39,6 +42,7 @@ EXPECTED_OBJECTS=""
 ACTUAL_OBJECTS=""
 DB_PASSWORD=""
 SERVICES_JSON=""
+PROJECT_REF=""
 
 log() { printf '%s\n' "$*" >&2; }
 die() {
@@ -48,6 +52,7 @@ die() {
 
 on_exit() {
   local rc=$?
+  trap '' INT TERM HUP # a second Ctrl-C must not cut the cleanup short
   rm -f -- "$EXPECTED_OBJECTS" "$ACTUAL_OBJECTS"
   if ((rc != 0)); then
     if ((ARCHIVE_UNVERIFIED)) && [[ -n $ARCHIVE && -f $ARCHIVE ]]; then
@@ -55,13 +60,21 @@ on_exit() {
       log "Removed the unverified archive $ARCHIVE"
     fi
     if [[ -n $WORK && -d $WORK ]]; then
-      log "WARNING: backup FAILED. The plaintext working folder still holds PII (emails, password hashes, images):"
-      log "  $WORK"
-      log "Delete it (rm -rf) once you no longer need it."
+      # The data can always be dumped again, so a failed run keeps no plaintext unless asked to.
+      if [[ ${KEEP_WORK:-} != 1 ]] && rm -rf -- "$WORK"; then
+        log "Backup FAILED. Removed the plaintext working folder $WORK (set KEEP_WORK=1 to keep it for debugging)."
+      else
+        log "WARNING: backup FAILED. The plaintext working folder still holds PII (emails, password hashes, images):"
+        log "  $WORK"
+        log "Delete it (rm -rf) once you no longer need it."
+      fi
     fi
   fi
 }
 trap on_exit EXIT
+# Route Ctrl-C and a closed terminal through on_exit too.
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 # ---------------------------------------------------------------- arguments / location
 
@@ -94,6 +107,10 @@ fi
 if [[ $TARGET == local ]]; then
   npx supabase status >/dev/null 2>&1 || die "local stack is not running (npx supabase start)"
 else
+  [[ -s supabase/.temp/project-ref ]] || die "supabase/.temp/project-ref is missing; run 'npx supabase link' first"
+  PROJECT_REF=$(<supabase/.temp/project-ref)
+  # Shown before the password prompt so a repo linked to the wrong project is caught early.
+  log "Linked project: $PROJECT_REF"
   npx supabase storage ls "ss:///$BUCKET" --linked --experimental >/dev/null 2>&1 ||
     die "cannot reach the linked project's Storage; run 'npx supabase login' and check supabase/.temp/project-ref"
   command -v jq >/dev/null 2>&1 || die "missing required tool: jq"
@@ -111,13 +128,15 @@ else
     DB_PASSWORD=$SUPABASE_DB_PASSWORD
   else
     [[ -r /dev/tty ]] || die "SUPABASE_DB_PASSWORD is unset and there is no terminal to prompt on"
-    read -rsp "Production database password: " DB_PASSWORD </dev/tty
+    IFS= read -rsp "Production database password: " DB_PASSWORD </dev/tty
     log ""
   fi
   [[ -n $DB_PASSWORD ]] || die "empty database password"
 fi
-GPG_TTY=$(tty 2>/dev/null || true)
-export GPG_TTY
+if tty -s; then
+  GPG_TTY=$(tty)
+  export GPG_TTY
+fi
 
 # ---------------------------------------------------------------- helpers
 
@@ -160,6 +179,7 @@ bucket_object_names() {
     inblock && /^\\\.$/ { inblock = 0; next }
     inblock { if (unesc($bcol) == bucket) print unesc($ncol); next }
     /^COPY "storage"."objects" \(/ {
+      seen = 1
       cols = $0
       sub(/^[^(]*\(/, "", cols); sub(/\) FROM stdin;.*$/, "", cols)
       gsub(/[" ]/, "", cols)
@@ -168,6 +188,8 @@ bucket_object_names() {
       if (!ncol || !bcol) { print "COPY header lacks name/bucket_id" > "/dev/stderr"; exit 2 }
       inblock = 1
     }
+    # No COPY block means a dump-format change, not an empty bucket: fail instead of passing 0 = 0.
+    END { if (!seen) { print "data.sql has no storage.objects COPY block" > "/dev/stderr"; exit 3 } }
   ' "$1"
 }
 
@@ -224,9 +246,11 @@ service_versions() {
 STAMP=$(date -u +%Y%m%d-%H%M%S)
 NAME="$TARGET-$STAMP"
 mkdir -p -m 700 "$BACKUP_ROOT"
-WORK="$BACKUP_ROOT/$NAME"
-[[ ! -e $WORK && ! -e $WORK.tar.gz.gpg ]] || die "$NAME already exists in $BACKUP_ROOT"
-mkdir -m 700 "$WORK"
+NEW_WORK="$BACKUP_ROOT/$NAME"
+[[ ! -e $NEW_WORK && ! -e $NEW_WORK.tar.gz.gpg ]] || die "$NAME already exists in $BACKUP_ROOT"
+mkdir -m 700 "$NEW_WORK"
+# Set only once this run owns the folder: on_exit deletes $WORK on failure.
+WORK=$NEW_WORK
 log "Backing up $TARGET into $WORK"
 
 log "[1/6] dumping roles, schema, data"
@@ -264,7 +288,8 @@ if ((OBJECT_COUNT > 0)); then
   # stdout is one huge JSON line and stderr one line per object (paths contain user ids):
   # keep both out of the terminal, show only the tail on failure.
   if ! DL_LOG=$(npx supabase storage cp -r "ss:///$BUCKET" "$WORK/storage" "$TARGET_FLAG" --experimental 2>&1 >/dev/null); then
-    tail -n 5 <<<"$DL_LOG" | cut -c1-300 >&2
+    # mask uuids: object paths start with the user id
+    tail -n 5 <<<"$DL_LOG" | cut -c1-300 | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/<uuid>/g' >&2
     die "storage download failed"
   fi
 fi
@@ -272,8 +297,8 @@ normalise_storage_layout "$WORK/storage"
 
 log "[5/6] integrity check"
 (cd "$WORK/storage/$BUCKET" && find . -type f -printf '%P\n') | LC_ALL=C sort >"$ACTUAL_OBJECTS"
-ONLY_IN_DB=$(comm -23 "$EXPECTED_OBJECTS" "$ACTUAL_OBJECTS")
-ONLY_ON_DISK=$(comm -13 "$EXPECTED_OBJECTS" "$ACTUAL_OBJECTS")
+ONLY_IN_DB=$(LC_ALL=C comm -23 "$EXPECTED_OBJECTS" "$ACTUAL_OBJECTS")
+ONLY_ON_DISK=$(LC_ALL=C comm -13 "$EXPECTED_OBJECTS" "$ACTUAL_OBJECTS")
 if [[ -n $ONLY_IN_DB || -n $ONLY_ON_DISK ]]; then
   [[ -z $ONLY_IN_DB ]] || { log "In storage.objects but not downloaded:"; head -n 20 <<<"$ONLY_IN_DB" | sed 's/^/  /' >&2; }
   [[ -z $ONLY_ON_DISK ]] || { log "Downloaded but not in storage.objects:"; head -n 20 <<<"$ONLY_ON_DISK" | sed 's/^/  /' >&2; }
@@ -283,8 +308,15 @@ OBJECT_BYTES=$(find "$WORK/storage/$BUCKET" -type f -printf '%s\n' | awk '{ s +=
 
 # ---------------------------------------------------------------- manifest
 
+# Counted up front: an empty section would make the runbook's count check pass vacuously.
+ROW_COUNTS=$(copy_row_counts "$WORK/data.sql")
+[[ -n $ROW_COUNTS ]] || die "data.sql has no COPY blocks to count"
+HISTORY_COUNTS=$(copy_row_counts "$WORK/history_data.sql")
+[[ -n $HISTORY_COUNTS ]] || die "history_data.sql has no COPY block to count"
+
 SUMMARY=$(
   echo "target: $TARGET"
+  [[ -z $PROJECT_REF ]] || echo "project_ref: $PROJECT_REF"
   echo "created_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "git: $(git rev-parse --short HEAD)$([[ -z $(git status --porcelain) ]] || echo ' (dirty)')"
   echo "supabase_cli: $CLI_VERSION"
@@ -293,10 +325,10 @@ SUMMARY=$(
   service_versions
   echo
   echo "## row counts per COPY table in data.sql (<schema.table> <rows>)"
-  copy_row_counts "$WORK/data.sql"
+  echo "$ROW_COUNTS"
   echo
   echo "## history_data.sql (<schema.table> <rows>)"
-  copy_row_counts "$WORK/history_data.sql"
+  echo "$HISTORY_COUNTS"
   echo
   echo "## storage bucket $BUCKET"
   echo "objects: $OBJECT_COUNT"

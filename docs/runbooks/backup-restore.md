@@ -2,7 +2,7 @@
 
 Takes an encrypted backup of a Supabase project (dev stack or the hosted project) with `scripts/backup-prod.sh`, and restores any such archive into an isolated scratch Supabase stack that runs next to the dev stack. Backups contain PII (emails, password hashes, user images): they live outside the repo, encrypted, and every decrypted copy is deleted after use.
 
-All `npx supabase` commands run **from the repo root** (so `npx` resolves the pinned CLI). Paste the variables in section 0 into the shell you use for the whole procedure.
+All `npx supabase` commands run **from the repo root** (so `npx` resolves the pinned CLI). Paste the variables in section 0 into the shell you use for the whole procedure, and paste them again in any new terminal. An empty `--workdir` falls back to the repo's dev stack, so scratch commands use `"${SCRATCH:?}"`, which fails if the variable is unset.
 
 ## 0. Shell variables
 
@@ -31,7 +31,7 @@ bash scripts/backup-prod.sh local     # the running dev stack
 bash scripts/backup-prod.sh linked    # the hosted project; prompts for the DB password (hidden)
 ```
 
-Output in `$BACKUP_ROOT`: `<target>-<UTC timestamp>.tar.gz.gpg` and a PII-free `<target>-<timestamp>.manifest.txt` (versions, row and object counts, archive sha256). gpg asks for a new passphrase twice, then once more to verify the archive. On success no plaintext folder is left. If the script fails, it prints the plaintext working folder it left behind: delete it.
+Output in `$BACKUP_ROOT`: `<target>-<UTC timestamp>.tar.gz.gpg` and a PII-free `<target>-<timestamp>.manifest.txt` (versions, row and object counts, archive sha256). gpg asks for a new passphrase twice, then once more to verify the archive. On success no plaintext folder is left. If the script fails or is interrupted (Ctrl-C), it deletes its plaintext working folder too. Set `KEEP_WORK=1` to keep it for debugging, then delete it yourself.
 
 The archive holds one top-level folder `<NAME>/` with `roles.sql`, `schema.sql`, `data.sql`, `managed_schema.sql`, `managed_objects.sql`, `history_schema.sql`, `history_data.sql`, `MANIFEST.txt` and `storage/note-images/<object name>`.
 
@@ -42,7 +42,7 @@ The scratch stack is a second Supabase project with `project_id = "noteitdown-re
 ```bash
 # 3.1 create the workdir. `init` is non-interactive without -i (no IDE-settings prompt).
 mkdir -p -m 700 "$SCRATCH"
-npx supabase init --workdir "$SCRATCH"
+npx supabase init --workdir "${SCRATCH:?}"
 
 # 3.2 copy the repo config, set the project id, shift every port by +10 (8083 -> 8084).
 cp supabase/config.toml "$SCRATCH/supabase/config.toml"
@@ -67,21 +67,28 @@ grep -n '^project_id' "$SCRATCH/supabase/config.toml"
 # CLI at production). For a backup of the hosted project, refresh supabase/.temp first: the
 # version files only change on `supabase link`, and the platform upgrades a project behind
 # your back (it did on resume from a Free-plan pause, 2026-12-09). Leave the DB password blank.
-npx supabase link --project-ref "$(cat supabase/.temp/project-ref)"
-npx supabase services        # local column must equal the remote column for postgres, gotrue, postgrest, storage-api
+if [[ $NAME == linked-* ]]; then   # hosted-project archive only; a local archive keeps the dev stack's pins
+  npx supabase link --project-ref "$(cat supabase/.temp/project-ref)"
+  npx supabase services      # local column must equal the remote column for postgres, gotrue, postgrest, storage-api
+fi
 # The MANIFEST.txt "service versions" section lists the live versions at backup time. If the project
 # was upgraded since the backup, a restore on the newer pins usually still works; on errors see section 9.
 for f in postgres-version gotrue-version storage-version rest-version storage-migration; do
   cp "supabase/.temp/$f" "$SCRATCH/supabase/.temp/$f"
 done
 ls -A "$SCRATCH/supabase/.temp"      # allowed: the five above, cli-latest, start-secrets (CLI-made)
+for f in project-ref pooler-url linked-project.json; do
+  [ ! -e "$SCRATCH/supabase/.temp/$f" ] || echo "STOP: $f is in the scratch workdir; delete it before starting (section 9)"
+done
 ```
 
 Start it (first start pulls images, takes a few minutes):
 
 ```bash
-npx supabase --workdir "$SCRATCH" start
-npx supabase --workdir "$SCRATCH" status        # API 54331, DB 54332, Studio 54333
+# the guard refuses to start anything but the scratch project (an empty --workdir means the dev stack)
+grep -qx 'project_id = "noteitdown-restore"' "${SCRATCH:?}/supabase/config.toml" &&
+  npx supabase --workdir "${SCRATCH:?}" start
+npx supabase --workdir "${SCRATCH:?}" status        # API 54331, DB 54332, Studio 54333
 npx supabase status                              # dev stack, still 54321 / 54322
 docker ps --format '{{.Names}}' | grep -c noteitdown-restore
 ```
@@ -162,7 +169,7 @@ The transaction is all-or-nothing: on error nothing is applied. Fix the cause an
 # stdout/stderr hold object paths (user ids): they go into $RESTORE_DIR, which section 8 deletes.
 fails=0
 for u in "$D"/storage/note-images/*/; do
-  npx supabase --workdir "$SCRATCH" storage cp -r "${u%/}" ss:///note-images --local --experimental \
+  npx supabase --workdir "${SCRATCH:?}" storage cp -r "${u%/}" ss:///note-images --local --experimental \
     > /dev/null 2>> "$RESTORE_DIR/upload.log" || fails=$((fails + 1))
 done
 echo "failed folders: $fails"        # must be 0
@@ -179,7 +186,7 @@ docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -c "SET session_replication_role = replica; DELETE FROM storage.objects WHERE bucket_id = 'note-images';"
 ```
 
-After the upload, make sure there is no stray object under a wrong prefix (a mistaken source directory shows up as `note-images/...` or `trial/...` names). Remove one with `npx supabase --workdir "$SCRATCH" storage rm -r ss:///note-images/<prefix> --local --experimental --yes`. The count in 7.1 and the name comparison there catch strays.
+After the upload, make sure there is no stray object under a wrong prefix (a mistaken source directory shows up as `note-images/...` or `trial/...` names). Remove one with `npx supabase --workdir "${SCRATCH:?}" storage rm -r ss:///note-images/<prefix> --local --experimental --yes`. The count in 7.1 and the name comparison there catch strays.
 
 ## 7. Verify
 
@@ -222,10 +229,10 @@ docker exec "$DB" psql -U postgres -d postgres -tA -c "
 ### 7.2 Sign-in against the scratch GoTrue (port 54331)
 
 ```bash
-eval "$(npx supabase --workdir "$SCRATCH" status -o env 2>/dev/null | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY|API_URL)=')"
+eval "$(npx supabase --workdir "${SCRATCH:?}" status -o env 2>/dev/null | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY|API_URL)=')"
 read -rp "Account email: " EMAIL
 read -rsp "Password: " PASS; echo
-TOKEN=$(jq -n --arg e "$EMAIL" --arg p "$PASS" '{email:$e,password:$p}' |
+TOKEN=$(EMAIL=$EMAIL PASS=$PASS jq -n '{email:env.EMAIL,password:env.PASS}' |   # env, not --arg: argv is visible in ps
   curl -s "http://127.0.0.1:54331/auth/v1/token?grant_type=password" -H "apikey: $ANON_KEY" -H 'Content-Type: application/json' -d @- |
   jq -r '.access_token // empty')
 unset PASS
@@ -268,7 +275,9 @@ Both variants must print `200` and `OBJECT SHA: OK`. Object names are `<uuid>/<u
 
 ```bash
 unset TOKEN EMAIL OBJ line WANT_SHA
-npx supabase --workdir "$SCRATCH" stop --no-backup      # --no-backup deletes the Docker volumes (they hold the restored PII)
+# the guard makes sure --no-backup can only delete the scratch volumes, never the dev stack's
+grep -qx 'project_id = "noteitdown-restore"' "${SCRATCH:?}/supabase/config.toml" &&
+  npx supabase --workdir "${SCRATCH:?}" stop --no-backup      # --no-backup deletes the Docker volumes (they hold the restored PII)
 rm -rf -- "$RESTORE_DIR"
 docker ps -a --format '{{.Names}}' | grep noteitdown-restore || echo "no containers"
 docker volume ls --format '{{.Name}}' | grep noteitdown-restore || echo "no volumes"
@@ -288,8 +297,8 @@ ls "$BACKUP_ROOT"      # only *.tar.gz.gpg, *.manifest.txt and restore-stack/ sh
 | `role "cli_login_postgres" ...` errors                                                               | Fixes 5.1b and 5.1c were not applied to `roles.sql`.                                                                                                                                                                                                                                  |
 | `permission denied for parameter ...`                                                                | Fix 5.1d (the `GRANT SET ON PARAMETER` line in `roles.sql`) was not applied.                                                                                                                                                                                                          |
 | `permission denied for table buckets_vectors` / `vector_indexes`                                     | Fix 5.1e (drop their empty COPY blocks in `data.sql`) was not applied.                                                                                                                                                                                                                |
-| `"supabase_admin" is a reserved role, only superusers can modify it` | Fix 5.1f (the `ALTER ROLE "supabase_admin"` line in `roles.sql`) was not applied. |
-| `column "..." of relation "<auth or storage table>" does not exist` | Version drift: the backed-up project runs a newer GoTrue/Storage than the scratch pins. Refresh the pins (3.5: `supabase link`, `supabase services`), `stop --no-backup`, copy the five files again, start, load again. Never edit the dump to drop the column. |
+| `"supabase_admin" is a reserved role, only superusers can modify it`                                 | Fix 5.1f (the `ALTER ROLE "supabase_admin"` line in `roles.sql`) was not applied.                                                                                                                                                                                                     |
+| `column "..." of relation "<auth or storage table>" does not exist`                                  | Version drift: the backed-up project runs a newer GoTrue/Storage than the scratch pins. Refresh the pins (3.5: `supabase link`, `supabase services`), `stop --no-backup`, copy the five files again, start, load again. Never edit the dump to drop the column.                       |
 | `role "..." already exists`                                                                          | The scratch DB was loaded before. Reset it: `stop --no-backup`, `start`, load again.                                                                                                                                                                                                  |
 | Load fails with a duplicate key or `relation already exists`                                         | The scratch DB is not empty (an earlier partial run). Same reset as above. A failed `--single-transaction` load rolls back completely, so this means an earlier run committed.                                                                                                        |
 | Load error you do not recognise                                                                      | The transaction applied nothing. Read the `psql` error (it names a statement, not row data), fix the decrypted file, re-run all of 5.2. `-U supabase_admin` is a last resort: it is a superuser and hides ownership problems, so objects end up owned differently than in production. |
@@ -298,4 +307,4 @@ ls "$BACKUP_ROOT"      # only *.tar.gz.gpg, *.manifest.txt and restore-stack/ sh
 | Sign-in returns `invalid_credentials`                                                                | Wrong password, or the load did not include `auth.users`/`auth.identities`; re-check the counts.                                                                                                                                                                                      |
 | Image GET returns 404                                                                                | The object is not uploaded, or uploaded under a nested path (`note-images/note-images/...`); check section 6.                                                                                                                                                                         |
 | Image GET returns 403 / 400 with a user token                                                        | RLS: the token's user is not the owner of that folder. Use an object of the signed-in account or the service-role variant.                                                                                                                                                            |
-| `docker volume ls` still shows `noteitdown-restore` volumes                                          | `stop` was run without `--no-backup`. Run `npx supabase --workdir "$SCRATCH" stop --no-backup` again, or `docker volume rm <name>`.                                                                                                                                                   |
+| `docker volume ls` still shows `noteitdown-restore` volumes                                          | `stop` was run without `--no-backup`. Run `npx supabase --workdir "${SCRATCH:?}" stop --no-backup` again, or `docker volume rm <name>`.                                                                                                                                               |
