@@ -38,6 +38,7 @@ ARCHIVE_UNVERIFIED=0
 EXPECTED_OBJECTS=""
 ACTUAL_OBJECTS=""
 DB_PASSWORD=""
+SERVICES_JSON=""
 
 log() { printf '%s\n' "$*" >&2; }
 die() {
@@ -95,6 +96,17 @@ if [[ $TARGET == local ]]; then
 else
   npx supabase storage ls "ss:///$BUCKET" --linked --experimental >/dev/null 2>&1 ||
     die "cannot reach the linked project's Storage; run 'npx supabase login' and check supabase/.temp/project-ref"
+  command -v jq >/dev/null 2>&1 || die "missing required tool: jq"
+  SERVICES_JSON=$(npx supabase services -o json 2>/dev/null) || die "npx supabase services failed"
+  jq -e 'type == "array" and any(.[]; .remote != "")' <<<"$SERVICES_JSON" >/dev/null ||
+    die "npx supabase services returned no live versions of the linked project"
+  # The scratch restore copies supabase/.temp/*-version; stale pins break it (new columns in
+  # managed schemas). The backup itself is still valid, so this only warns.
+  STALE_PINS=$(jq -r '.[] | select(.remote != "" and .remote != .local) | "  \(.name): supabase/.temp \(.local), live \(.remote)"' <<<"$SERVICES_JSON")
+  if [[ -n $STALE_PINS ]]; then
+    log "WARN: supabase/.temp version pins differ from the live project (run 'npx supabase link' before a restore):"
+    log "$STALE_PINS"
+  fi
   if [[ -n ${SUPABASE_DB_PASSWORD:-} ]]; then
     DB_PASSWORD=$SUPABASE_DB_PASSWORD
   else
@@ -191,16 +203,11 @@ normalise_storage_layout() {
 
 service_versions() {
   if [[ $TARGET == linked ]]; then
-    local f
-    for f in postgres gotrue rest storage; do
-      if [[ -f supabase/.temp/$f-version ]]; then
-        printf '%s %s\n' "$f" "$(<"supabase/.temp/$f-version")"
-      else
-        printf '%s unknown\n' "$f"
-      fi
-    done
+    # Live versions from `supabase services`, not supabase/.temp/*-version: those only refresh
+    # on `supabase link` and go stale when the platform upgrades the project (e.g. on resume).
+    jq -r '.[] | select(.remote != "") | "\(.name) \(.remote)"' <<<"$SERVICES_JSON"
     if [[ -f supabase/.temp/storage-migration ]]; then
-      printf 'storage-migration %s\n' "$(<supabase/.temp/storage-migration)"
+      printf 'storage-migration %s (supabase/.temp, as of the last supabase link)\n' "$(<supabase/.temp/storage-migration)"
     fi
   else
     # `supabase status` does not print image tags; read them from the running containers.
@@ -282,7 +289,7 @@ SUMMARY=$(
   echo "git: $(git rev-parse --short HEAD)$([[ -z $(git status --porcelain) ]] || echo ' (dirty)')"
   echo "supabase_cli: $CLI_VERSION"
   echo
-  echo "## service versions ($([[ $TARGET == linked ]] && echo 'linked project, supabase/.temp' || echo 'local containers'))"
+  echo "## service versions ($([[ $TARGET == linked ]] && echo 'linked project, live via supabase services' || echo 'local containers'))"
   service_versions
   echo
   echo "## row counts per COPY table in data.sql (<schema.table> <rows>)"

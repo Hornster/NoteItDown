@@ -361,37 +361,37 @@ None. No schema change. The production database is only read: dump and `storage 
 
 #### Automated
 
-- [x] 2.1 Scratch stack starts on 54331/54332 alongside the dev stack
-- [x] 2.2 Scratch workdir has no project-ref or pooler-url
-- [x] 2.3 Single-transaction restore exits 0
-- [x] 2.4 Per-table row counts equal the manifest
-- [x] 2.5 storage.objects count equals the manifest object count after upload
-- [x] 2.6 Four managed objects exist in the scratch DB
-- [x] 2.7 Authenticated GET of a restored object returns 200 with matching sha256
-- [x] 2.8 No noteitdown-restore container or volume after teardown
-- [x] 2.9 Dev stack untouched: integration tests pass
+- [x] 2.1 Scratch stack starts on 54331/54332 alongside the dev stack — 9b04237
+- [x] 2.2 Scratch workdir has no project-ref or pooler-url — 9b04237
+- [x] 2.3 Single-transaction restore exits 0 — 9b04237
+- [x] 2.4 Per-table row counts equal the manifest — 9b04237
+- [x] 2.5 storage.objects count equals the manifest object count after upload — 9b04237
+- [x] 2.6 Four managed objects exist in the scratch DB — 9b04237
+- [x] 2.7 Authenticated GET of a restored object returns 200 with matching sha256 — 9b04237
+- [x] 2.8 No noteitdown-restore container or volume after teardown — 9b04237
+- [x] 2.9 Dev stack untouched: integration tests pass — 9b04237
 
 #### Manual
 
-- [x] 2.10 Seeded dev account signs in against the scratch GoTrue
-- [x] 2.11 Runbook records the rows-vs-files branch and is complete top to bottom
+- [x] 2.10 Seeded dev account signs in against the scratch GoTrue — 9b04237
+- [x] 2.11 Runbook records the rows-vs-files branch and is complete top to bottom — 9b04237
 
 ### Phase 3: Production backup + restore verification
 
 #### Automated
 
-- [ ] 3.1 Linked backup exits 0 with all four managed objects present
-- [ ] 3.2 Integrity check passes (bucket paths equal storage.objects names)
-- [ ] 3.3 Single-transaction restore into the scratch stack exits 0
-- [ ] 3.4 Row and object counts in the scratch DB equal the production manifest
-- [ ] 3.5 Authenticated GET of a restored object returns 200 with matching sha256
-- [ ] 3.6 No plaintext backup folder or scratch container/volume remains
-- [ ] 3.7 No backup artefacts inside the repo
-- [ ] 3.8 backup-run.md contains no emails or UUIDs
+- [x] 3.1 Linked backup exits 0 with all four managed objects present
+- [x] 3.2 Integrity check passes (bucket paths equal storage.objects names)
+- [x] 3.3 Single-transaction restore into the scratch stack exits 0
+- [x] 3.4 Row and object counts in the scratch DB equal the production manifest
+- [x] 3.5 Authenticated GET of a restored object returns 200 with matching sha256
+- [x] 3.6 No plaintext backup folder or scratch container/volume remains
+- [x] 3.7 No backup artefacts inside the repo
+- [x] 3.8 backup-run.md contains no emails or UUIDs
 
 #### Manual
 
-- [ ] 3.9 Production account signs in against the scratch GoTrue
-- [ ] 3.10 One of that account's images downloads and opens correctly
-- [ ] 3.11 Passphrase stored safely; archive not in a synced/shared folder
-- [ ] 3.12 Restore decrypt prompted; passphrase pasted from the password manager
+- [x] 3.9 Production account signs in against the scratch GoTrue
+- [x] 3.10 One of that account's images downloads and opens correctly
+- [x] 3.11 Passphrase stored safely; archive not in a synced/shared folder
+- [x] 3.12 Restore decrypt prompted; passphrase pasted from the password manager

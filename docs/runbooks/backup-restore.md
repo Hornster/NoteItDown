@@ -64,8 +64,13 @@ grep -n '^project_id' "$SCRATCH/supabase/config.toml"
 
 # 3.5 pin the service versions to the ones the backed-up project runs. Copy exactly these five
 # files and NEVER project-ref, pooler-url or linked-project.json (they would point the scratch
-# CLI at production). For a backup of the hosted project, supabase/.temp holds its versions;
-# the MANIFEST.txt "service versions" section lists them so you can compare.
+# CLI at production). For a backup of the hosted project, refresh supabase/.temp first: the
+# version files only change on `supabase link`, and the platform upgrades a project behind
+# your back (it did on resume from a Free-plan pause, 2026-12-09). Leave the DB password blank.
+npx supabase link --project-ref "$(cat supabase/.temp/project-ref)"
+npx supabase services        # local column must equal the remote column for postgres, gotrue, postgrest, storage-api
+# The MANIFEST.txt "service versions" section lists the live versions at backup time. If the project
+# was upgraded since the backup, a restore on the newer pins usually still works; on errors see section 9.
 for f in postgres-version gotrue-version storage-version rest-version storage-migration; do
   cp "supabase/.temp/$f" "$SCRATCH/supabase/.temp/$f"
 done
@@ -109,19 +114,23 @@ D="$RESTORE_DIR/$NAME"
 #  e) empty COPY blocks of storage.buckets_vectors and storage.vector_indexes in data.sql -> drop
 #     (postgres has no INSERT right on them: "permission denied for table buckets_vectors").
 #     If such a table ever holds rows, the load fails loudly and needs a real decision.
+#  f) ALTER ROLE "supabase_admin" SET ...    in roles.sql -> comment out (hosted projects only:
+#     '"supabase_admin" is a reserved role, only superusers can modify it'; the scratch
+#     supabase_admin keeps its defaults. The anon/authenticated/authenticator timeouts stay.)
 #  Fixes whose line does not occur in an archive match nothing (that is normal: the dev-stack
-#  backup has no OWNER TO or cli_login_postgres lines).
+#  backup has no OWNER TO, cli_login_postgres or ALTER ROLE lines).
 sed -i -E \
   -e 's/^(ALTER .* OWNER TO "supabase_admin";)$/-- \1/' "$D/schema.sql"
 sed -i -E \
   -e 's/^(.*cli_login_postgres.*)$/-- \1/' \
-  -e 's/^(GRANT SET ON PARAMETER .*)$/-- \1/' "$D/roles.sql"
+  -e 's/^(GRANT SET ON PARAMETER .*)$/-- \1/' \
+  -e 's/^(ALTER ROLE "supabase_admin" .*)$/-- \1/' "$D/roles.sql"
 awk '
   held != "" { if ($0 == "\\.") { held = ""; next } print held; held = "" }
   /^COPY "storage"\."(buckets_vectors|vector_indexes)" / { held = $0; next }
   { print }
 ' "$D/data.sql" > "$D/data.sql.new" && mv "$D/data.sql.new" "$D/data.sql"
-grep -vE '^(--|$)' "$D/roles.sql" | grep -E 'cli_login_postgres|ON PARAMETER' || echo "roles.sql fixes OK"
+grep -vE '^(--|$)' "$D/roles.sql" | grep -E 'cli_login_postgres|ON PARAMETER|ROLE "supabase_admin"' || echo "roles.sql fixes OK"
 
 # 5.2 load. Order: roles -> schema -> managed objects -> replica mode -> data.
 # Replica mode keeps on_auth_user_created, campaigns_seed_note_types and notes_detect_relations
@@ -279,6 +288,8 @@ ls "$BACKUP_ROOT"      # only *.tar.gz.gpg, *.manifest.txt and restore-stack/ sh
 | `role "cli_login_postgres" ...` errors                                                               | Fixes 5.1b and 5.1c were not applied to `roles.sql`.                                                                                                                                                                                                                                  |
 | `permission denied for parameter ...`                                                                | Fix 5.1d (the `GRANT SET ON PARAMETER` line in `roles.sql`) was not applied.                                                                                                                                                                                                          |
 | `permission denied for table buckets_vectors` / `vector_indexes`                                     | Fix 5.1e (drop their empty COPY blocks in `data.sql`) was not applied.                                                                                                                                                                                                                |
+| `"supabase_admin" is a reserved role, only superusers can modify it` | Fix 5.1f (the `ALTER ROLE "supabase_admin"` line in `roles.sql`) was not applied. |
+| `column "..." of relation "<auth or storage table>" does not exist` | Version drift: the backed-up project runs a newer GoTrue/Storage than the scratch pins. Refresh the pins (3.5: `supabase link`, `supabase services`), `stop --no-backup`, copy the five files again, start, load again. Never edit the dump to drop the column. |
 | `role "..." already exists`                                                                          | The scratch DB was loaded before. Reset it: `stop --no-backup`, `start`, load again.                                                                                                                                                                                                  |
 | Load fails with a duplicate key or `relation already exists`                                         | The scratch DB is not empty (an earlier partial run). Same reset as above. A failed `--single-transaction` load rolls back completely, so this means an earlier run committed.                                                                                                        |
 | Load error you do not recognise                                                                      | The transaction applied nothing. Read the `psql` error (it names a statement, not row data), fix the decrypted file, re-run all of 5.2. `-U supabase_admin` is a last resort: it is a superuser and hides ownership problems, so objects end up owned differently than in production. |
